@@ -1,0 +1,699 @@
+<!-- 完整网页端BLE对时测试代码 -->
+<!DOCTYPE html>
+<html lang="zh-cn">
+
+<head>
+    <meta charset="UTF-8">
+    <title>DA14585 BLE 对时测试</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+    <style>
+        body {
+            font-family: "Microsoft YaHei", Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background: #f7f7f7;
+            text-align: center;
+        }
+
+        h2 {
+            margin-top: 30px;
+            font-size: 2rem;
+        }
+
+        .btn-group {
+            margin: 30px 0 20px 0;
+        }
+
+        button {
+            display: block;
+            width: 45vw;
+            /* 原来90vw，减半 */
+            max-width: 200px;
+            /* 原来400px，减半 */
+            margin: 12px auto;
+            padding: 11px 0;
+            /* 原来22px，减半 */
+            font-size: 1rem;
+            /* 原来1.5rem，减小 */
+            border-radius: 8px;
+            /* 原来12px，减小 */
+            border: none;
+            background: #0078d7;
+            color: #fff;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+            transition: background 0.2s;
+        }
+
+        button:disabled {
+            background: #bbb;
+            color: #eee;
+        }
+
+        input[type="text"] {
+            width: 80vw;
+            max-width: 350px;
+            font-size: 1.2rem;
+            padding: 14px 10px;
+            margin: 12px auto 0 auto;
+            display: block;
+            border-radius: 8px;
+            border: 1px solid #ccc;
+            box-sizing: border-box;
+        }
+
+        pre#log {
+            width: 90vw;
+            max-width: 400px;
+            margin: 30px auto 0 auto;
+            background: #222;
+            color: #0f0;
+            font-size: 1rem;
+            border-radius: 8px;
+            padding: 16px;
+            min-height: 80px;
+            text-align: left;
+            overflow-x: auto;
+        }
+
+        input[type="number"]#custom92 {
+            width: 40vw;
+            max-width: 150px;
+            font-size: 0.75rem;
+            padding: 9px 5px;
+            margin: 6px auto 0 auto;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+            box-sizing: border-box;
+            display: block;
+        }
+
+        input[type="text"]#customTime,
+        #sendCustomTime,
+        #refresh {
+            display: none;
+        }
+
+        button,
+        input[type="text"],
+        input[type="number"] {
+            font-size: 12px;
+            padding: 2px 8px;
+            height: 24px;
+            min-width: 60px;
+            box-sizing: border-box;
+        }
+
+        .button-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            max-width: 300px;
+            /* 可根据实际页面调整宽度 */
+        }
+
+        .button-group>* {
+            flex: 1 1 45%;
+            min-width: 0;
+            box-sizing: border-box;
+        }
+
+        #templateDesc {
+            text-align: center;
+            font-size: 1.2rem;
+            margin: 10px 0;
+            color: #333;
+        }
+    </style>
+</head>
+
+<body>
+    <h2>07时测试</h2>
+    <div class="btn-group">
+        <button id="connect">连接设备</button>
+        <button id="sendTime" disabled>发送当前时间</button>
+        <input type="text" id="customTime" placeholder="自定义Unix时间戳">
+        <button id="sendCustomTime" disabled>发送自定义时间</button>
+
+        <input type="number" id="custom92" min="0" max="2" placeholder="输入模式">
+        <button id="sendCustom92" disabled>发送模式</button>
+        <div style="font-size:12px;color:#888;margin-top:4px;">
+            备注：默认为0时间模式，1为日历模式，2为倒计时模式
+        </div>
+
+        <input type="number" id="custom93" min="0" max="999" placeholder="输入天数">
+        <button id="sendCustom93" disabled>天数发送</button>
+
+
+        <input type="number" id="custom94" min="0" max="999" placeholder="输入0~9然后点击模板选择">
+        <div id="templateDesc">0==高考 1==中考 2==生日 3==考试</div>
+        <!-- 4==月考 5==期中 6==期末 7==假期 -->
+        <button id="sendCustom94" disabled>模板选择</button>
+
+        <button id="refresh" disabled>刷新显示</button>
+        <button id="disconnect" disabled>断开设备</button> <!-- 新增断开按钮 -->
+    </div>
+    <!-- 在按钮组下方增加系统时间显示 -->
+    <div id="sysTime" style="font-size:2rem;margin:20px 0;color:#0078d7;"></div>
+    <pre id="log"></pre>
+    <script>
+        // 服务和特征UUID
+        const SERVICE_UUID = '18424398-7cbc-11e9-8f9e-2a86e4085a59';
+        const CHARACTERISTIC_UUID = '772ae377-b3d2-4f8e-4042-5481d1e0098c';//772ae377-b3d2-4f8e-4042-5481d1e0098c
+
+        let device, server, service, characteristic;
+        const log = msg => document.getElementById('log').textContent += msg + '\n';
+
+        // 清除日志函数
+        const clearLog = () => document.getElementById('log').textContent = '';
+
+        document.getElementById('connect').onclick = async () => {
+            clearLog();
+            try {
+                log('请求蓝牙设备...');
+                device = await navigator.bluetooth.requestDevice({
+                    filters: [{ namePrefix: "DLG-" }],
+                    optionalServices: [SERVICE_UUID, 'generic_access', 'generic_attribute'] // 添加通用服务以提高兼容性
+                });
+
+                log(`发现设备: ${device.name || '未知设备'} (ID: ${device.id})`);
+
+                // 监听设备断开连接
+                device.addEventListener('gattserverdisconnected', onDisconnected);
+
+                log('连接GATT服务器...');
+                server = await device.gatt.connect();
+                log('GATT服务器连接成功！');
+
+                try {
+                    log(`尝试获取指定服务: ${SERVICE_UUID}`);
+                    service = await server.getPrimaryService(SERVICE_UUID);
+                    log('服务获取成功！');
+
+                    try {
+                        log(`尝试获取指定特征: ${CHARACTERISTIC_UUID}`);
+                        characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+                        log('特征获取成功！');
+
+                        // 获取特征属性信息
+                        const properties = [];
+                        if (characteristic.properties.read) properties.push('read');
+                        if (characteristic.properties.write) properties.push('write');
+                        if (characteristic.properties.writeWithoutResponse) properties.push('writeWithoutResponse');
+                        if (characteristic.properties.notify) properties.push('notify');
+                        if (characteristic.properties.indicate) properties.push('indicate');
+                        log(`特征属性: ${properties.join(', ')}`);
+
+                        // 先启用控制按钮，确保即使通知启用失败也能发送数据
+                        document.getElementById('sendTime').disabled = false;
+                        document.getElementById('sendCustomTime').disabled = false;
+                        document.getElementById('refresh').disabled = false;
+                        document.getElementById('disconnect').disabled = false; // 启用断开按钮
+                        document.getElementById('sendCustom92').disabled = false;
+                        document.getElementById('sendCustom93').disabled = false;
+                        document.getElementById('sendCustom94').disabled = false;
+                        log('设备准备就绪，可以进行对时操作！');
+
+                        // 启用通知（如果支持）
+                        if (characteristic.properties.notify) {
+                            try {
+                                await characteristic.startNotifications();
+                                characteristic.addEventListener('characteristicvaluechanged', handleCharacteristicValueChanged);
+                                log('已启用特征通知');
+                            } catch (notifyError) {
+                                log(`通知启用失败: ${notifyError}，但不影响发送数据功能`);
+                            }
+                        }
+                    } catch (charError) {
+                        log(`获取特征失败: ${charError}`);
+                        log('尝试扫描所有可用特征...');
+                        await discoverAllCharacteristics(service);
+                    }
+                } catch (serviceError) {
+                    log(`获取指定服务失败: ${serviceError}`);
+                    log('尝试扫描所有可用服务...');
+                    await discoverAllServices(server);
+                }
+            } catch (e) {
+                log(`连接过程出错: ${e}`);
+                log('提示：确保设备已开启，并且浏览器支持Web Bluetooth API');
+            }
+        };
+
+        // 断开蓝牙设备
+        document.getElementById('disconnect').onclick = () => {
+            if (device && device.gatt.connected) {
+                device.gatt.disconnect();
+                log('已手动断开设备');
+            } else {
+                log('设备未连接');
+            }
+            document.getElementById('sendTime').disabled = true;
+            document.getElementById('sendCustomTime').disabled = true;
+            document.getElementById('refresh').disabled = true;
+            document.getElementById('disconnect').disabled = true;
+            document.getElementById('sendCustom92').disabled = true;
+            document.getElementById('sendCustom93').disabled = true;
+            document.getElementById('sendCustom94').disabled = true;
+
+        };
+
+        // 设备断开连接处理
+        function onDisconnected (event) {
+            const device = event.target;
+            log(`设备已断开连接: ${device.name || '未知设备'}`);
+            document.getElementById('sendTime').disabled = true;
+            document.getElementById('sendCustomTime').disabled = true;
+            document.getElementById('refresh').disabled = true;
+            document.getElementById('disconnect').disabled = true; // 断开后禁用断开按钮
+            document.getElementById('sendCustom92').disabled = true;
+            document.getElementById('sendCustom93').disabled = true;
+            document.getElementById('sendCustom94').disabled = true;
+
+        }
+
+        // 处理特征值变化
+        function handleCharacteristicValueChanged (event) {
+            const value = event.target.value;
+            log(`接收到特征值变化: ${Array.from(new Uint8Array(value.buffer)).map(b => b.toString(16).padStart(2, '0')).join(' ')}`);
+        }
+
+        // 发现所有可用服务
+        async function discoverAllServices (server) {
+            try {
+                const services = await server.getPrimaryServices();
+                log(`发现 ${services.length} 个服务:`);
+
+                for (const service of services) {
+                    log(`- 服务: ${service.uuid}`);
+                    await discoverAllCharacteristics(service);
+                }
+            } catch (e) {
+                log(`扫描服务失败: ${e}`);
+            }
+        }
+
+        // 发现指定服务的所有特征
+        async function discoverAllCharacteristics (service) {
+            try {
+                const characteristics = await service.getCharacteristics();
+                log(`  发现 ${characteristics.length} 个特征:`);
+
+                for (const char of characteristics) {
+                    const properties = [];
+                    if (char.properties.read) properties.push('read');
+                    if (char.properties.write) properties.push('write');
+                    if (char.properties.writeWithoutResponse) properties.push('writeWithoutResponse');
+                    if (char.properties.notify) properties.push('notify');
+                    if (char.properties.indicate) properties.push('indicate');
+
+                    log(`  - 特征: ${char.uuid} (属性: ${properties.join(', ')})`);
+
+                    // 如果找到了匹配的特征UUID但之前失败了，可以在这里重新尝试
+                    if (char.uuid.toLowerCase() === CHARACTERISTIC_UUID.toLowerCase() && !characteristic) {
+                        characteristic = char;
+                        document.getElementById('sendTime').disabled = false;
+                        document.getElementById('sendCustomTime').disabled = false;
+                        document.getElementById('refresh').disabled = false;
+                        document.getElementById('sendCountdown').disabled = false;
+                        log('  ✅ 已找到匹配的特征并启用控制按钮！');
+                    }
+                }
+            } catch (e) {
+                log(`  扫描特征失败: ${e}`);
+            }
+        }
+
+        document.getElementById('sendTime').onclick = async () => {
+            if (!characteristic) { log('请先连接设备'); return; }
+            // 获取当前时间（UTC时间）
+            const now = new Date();
+            // 不再加8小时，直接发送UTC时间
+            await sendDateTime(now);
+        };
+
+        document.getElementById('sendCustomTime').onclick = async () => {
+            if (!characteristic) { log('请先连接设备'); return; }
+            const val = document.getElementById('customTime').value.trim();
+            if (!/^\d+$/.test(val)) { log('请输入有效的Unix时间戳'); return; }
+            // 从时间戳创建日期对象并转换为北京时间
+            const customDate = new Date(Number(val) * 1000);
+            await sendDateTime(customDate);
+        };
+
+        document.getElementById('refresh').onclick = async () => {
+            if (!characteristic) { log('请先连接设备'); return; }
+            const buffer = new Uint8Array([0xE2]);
+            log('发送刷新命令: E2');
+            try {
+                await characteristic.writeValue(buffer);
+                log('刷新命令发送成功');
+            } catch (e) {
+                log('刷新命令发送失败: ' + e);
+            }
+        };
+
+        document.getElementById('sendCustom92').onclick = async () => {
+            if (!characteristic) { log('请先连接设备'); return; }
+            const val = document.getElementById('custom92').value.trim();
+            if (!/^\d+$/.test(val)) { log('请输入数字'); return; }
+            const num = Number(val);
+            if (num < 0 || num > 2) { log('请输入0~2之间的数字'); return; }
+            // 转为2字节（高字节在前）
+            const buffer = new Uint8Array([0x92, (num >> 8) & 0xFF, num & 0xFF]);
+            log('发送92命令: ' + buffer.map(b => b.toString(16).padStart(2, '0')).join(' '));
+            try {
+                await characteristic.writeValue(buffer);
+                log('发送成功');
+            } catch (e) {
+                log('发送失败: ' + e);
+            }
+        };
+
+        document.getElementById('sendCustom93').onclick = async () => {
+            if (!characteristic) { log('请先连接设备'); return; }
+            const val = document.getElementById('custom93').value.trim();
+            if (!/^\d+$/.test(val)) { log('请输入数字'); return; }
+            const num = Number(val);
+            if (num < 0 || num > 999) { log('请输入0~999之间的数字'); return; }
+            // 转为2字节（高字节在前）
+            const buffer = new Uint8Array([0x93, (num >> 8) & 0xFF, num & 0xFF]);
+            log('发送93命令: ' + buffer.map(b => b.toString(16).padStart(2, '0')).join(' '));
+            try {
+                await characteristic.writeValue(buffer);
+                log('发送成功');
+            } catch (e) {
+                log('发送失败: ' + e);
+            }
+        };
+
+
+
+        document.getElementById('sendCustom94').onclick = async () => {
+            if (!characteristic) { log('请先连接设备'); return; }
+            const val = document.getElementById('custom94').value.trim();
+            if (!/^\d+$/.test(val)) { log('请输入数字'); return; }
+            const num = Number(val);
+            if (num < 0 || num > 7) { log('请输入0~7之间的数字'); return; }
+            // 转为2字节（高字节在前）
+            const buffer = new Uint8Array([0x94, (num >> 8) & 0xFF, num & 0xFF]);
+            log('发送94命令: ' + buffer.map(b => b.toString(16).padStart(2, '0')).join(' '));
+            try {
+                await characteristic.writeValue(buffer);
+                log('发送成功');
+            } catch (e) {
+                log('发送失败: ' + e);
+            }
+        };
+
+
+        // 实时显示系统时间
+        function updateSysTime () {
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = (now.getMonth() + 1).toString().padStart(2, '0');
+            const d = now.getDate().toString().padStart(2, '0');
+            const h = now.getHours().toString().padStart(2, '0');
+            const min = now.getMinutes().toString().padStart(2, '0');
+            const s = now.getSeconds().toString().padStart(2, '0');
+            document.getElementById('sysTime').textContent = `系统时间：${y}-${m}-${d} ${h}:${min}:${s}`;
+        }
+        setInterval(updateSysTime, 1000);
+        updateSysTime();
+
+        // 农历计算算法 - 可计算2023-2028年的农历信息
+        function getLunarInfo (date) {
+            // 农历数据表 - 包含2023-2028年的农历信息
+            // 格式：[农历年, 闰月信息(0=无闰月, 数字=闰月月份), [每月天数], [节气偏移量]]
+            const lunarData = {
+                2023: {
+                    year: 2023, // 癸卯年
+                    leapMonth: 0, // 无闰月
+                    monthDays: [29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30],
+                    solarTerms: [0] // 简化版，实际应用需要更完整的节气数据
+                },
+                2024: {
+                    year: 2024, // 甲辰年
+                    leapMonth: 2, // 闰2月
+                    monthDays: [29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29],
+                    solarTerms: [0]
+                },
+                2025: {
+                    year: 2025, // 乙巳年
+                    leapMonth: 6, // 闰6月
+                    monthDays: [29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29],
+                    solarTerms: [0]
+                },
+                2026: {
+                    year: 2026, // 丙午年
+                    leapMonth: 0, // 无闰月
+                    monthDays: [30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29],
+                    solarTerms: [0]
+                },
+                2027: {
+                    year: 2027, // 丁未年
+                    leapMonth: 0, // 无闰月
+                    monthDays: [29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30],
+                    solarTerms: [0]
+                },
+                2028: {
+                    year: 2028, // 戊申年
+                    leapMonth: 5, // 闰5月
+                    monthDays: [30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30],
+                    solarTerms: [0]
+                }
+            };
+
+            // 公历日期转农历日期算法
+            // 这是一个简化版本，基于固定的公历农历对应关系表
+            // 完整算法需要考虑节气、朔望月等因素
+            function solarToLunar (solarDate) {
+                const year = solarDate.getFullYear();
+                const month = solarDate.getMonth() + 1;
+                const day = solarDate.getDate();
+
+                // 检查年份是否在支持范围内
+                if (!lunarData[year]) {
+                    // 如果年份不在范围内，返回默认值
+                    return { year: year, month: month, day: day, isLeap: false };
+                }
+
+                // 这里使用简化的公历农历对照表
+                // 实际应用中应该使用更精确的转换算法
+                const solarLunarMap = {
+                    // 2023年公历农历对照表 (部分)
+                    2023: {
+                        1: { 1: { m: 11, d: 22 }, 20: { m: 12, d: 11 }, 21: { m: 12, d: 12 } },  // 1月
+                        2: { 1: { m: 12, d: 22 }, 20: { m: 1, d: 10 } },  // 2月
+                        3: { 1: { m: 1, d: 22 }, 21: { m: 2, d: 10 } },  // 3月
+                        4: { 1: { m: 2, d: 21 }, 20: { m: 3, d: 12 } },  // 4月
+                        5: { 1: { m: 3, d: 22 }, 21: { m: 4, d: 12 } },  // 5月
+                        6: { 1: { m: 4, d: 22 }, 21: { m: 5, d: 13 } },  // 6月
+                        7: { 1: { m: 5, d: 23 }, 21: { m: 6, d: 12 } },  // 7月
+                        8: { 1: { m: 6, d: 23 }, 21: { m: 7, d: 13 } },  // 8月
+                        9: { 1: { m: 7, d: 24 }, 21: { m: 8, d: 13 } },  // 9月
+                        10: { 1: { m: 8, d: 24 }, 21: { m: 9, d: 14 } }, // 10月
+                        11: { 1: { m: 9, d: 25 }, 21: { m: 10, d: 14 } }, // 11月
+                        12: { 1: { m: 10, d: 25 }, 21: { m: 11, d: 15 } }  // 12月
+                    },
+                    // 2024年公历农历对照表 (部分)
+                    2024: {
+                        1: { 1: { m: 11, d: 26 }, 20: { m: 12, d: 15 } },  // 1月
+                        2: { 1: { m: 12, d: 26 }, 10: { m: 1, d: 6 }, 20: { m: 1, d: 16 } },  // 2月
+                        3: { 1: { m: 1, d: 27 }, 20: { m: 2, d: 16 } },  // 3月
+                        4: { 1: { m: 2, d: 27 }, 20: { m: 3, d: 17 } },  // 4月
+                        5: { 1: { m: 3, d: 28 }, 21: { m: 4, d: 17 } },  // 5月
+                        6: { 1: { m: 4, d: 29 }, 20: { m: 5, d: 18 } },  // 6月
+                        7: { 1: { m: 5, d: 30 }, 20: { m: 6, d: 18 } },  // 7月
+                        8: { 1: { m: 6, d: 30 }, 20: { m: 7, d: 19 } },  // 8月
+                        9: { 1: { m: 7, d: 30 }, 20: { m: 8, d: 19 } },  // 9月
+                        10: { 1: { m: 8, d: 30 }, 20: { m: 9, d: 19 } }, // 10月
+                        11: { 1: { m: 9, d: 30 }, 20: { m: 10, d: 19 } }, // 11月
+                        12: { 1: { m: 10, d: 30 }, 20: { m: 11, d: 19 } }  // 12月
+                    },
+                    // 2025年公历农历对照表 (部分)
+                    2025: {
+                        1: { 1: { m: 11, d: 30 }, 20: { m: 12, d: 19 } },  // 1月
+                        2: { 1: { m: 12, d: 30 }, 20: { m: 1, d: 19 } },  // 2月
+                        3: { 1: { m: 1, d: 30 }, 20: { m: 2, d: 19 } },  // 3月
+                        4: { 1: { m: 2, d: 30 }, 20: { m: 3, d: 20 } },  // 4月
+                        5: { 1: { m: 3, d: 30 }, 20: { m: 4, d: 20 } },  // 5月
+                        6: { 1: { m: 4, d: 30 }, 20: { m: 5, d: 20 } },  // 6月
+                        7: { 1: { m: 5, d: 30 }, 20: { m: 6, d: 20 } },  // 7月
+                        8: { 1: { m: 6, d: 30 }, 20: { m: 7, d: 20 } },  // 8月
+                        9: { 1: { m: 7, d: 30 }, 20: { m: 8, d: 20 } },  // 9月
+                        10: { 1: { m: 8, d: 30 }, 20: { m: 9, d: 20 } }, // 10月
+                        11: { 1: { m: 9, d: 30 }, 20: { m: 10, d: 20 } }, // 11月
+                        12: { 1: { m: 10, d: 30 }, 20: { m: 11, d: 20 } }  // 12月
+                    },
+                    // 2026年公历农历对照表 (部分)
+                    2026: {
+                        1: { 1: { m: 11, d: 30 }, 20: { m: 12, d: 20 } },  // 1月
+                        2: { 1: { m: 12, d: 30 }, 20: { m: 1, d: 20 } },  // 2月
+                        3: { 1: { m: 1, d: 30 }, 20: { m: 2, d: 20 } },  // 3月
+                        4: { 1: { m: 2, d: 29 }, 20: { m: 3, d: 21 } },  // 4月
+                        5: { 1: { m: 3, d: 30 }, 20: { m: 4, d: 21 } },  // 5月
+                        6: { 1: { m: 4, d: 30 }, 20: { m: 5, d: 21 } },  // 6月
+                        7: { 1: { m: 5, d: 30 }, 20: { m: 6, d: 21 } },  // 7月
+                        8: { 1: { m: 6, d: 30 }, 20: { m: 7, d: 22 } },  // 8月
+                        9: { 1: { m: 7, d: 29 }, 20: { m: 8, d: 22 } },  // 9月
+                        10: { 1: { m: 8, d: 30 }, 20: { m: 9, d: 22 } }, // 10月
+                        11: { 1: { m: 9, d: 30 }, 20: { m: 10, d: 22 } }, // 11月
+                        12: { 1: { m: 10, d: 30 }, 20: { m: 11, d: 22 } }  // 12月
+                    },
+                    // 2027年公历农历对照表 (部分)
+                    2027: {
+                        1: { 1: { m: 11, d: 30 }, 20: { m: 12, d: 20 } },  // 1月
+                        2: { 1: { m: 12, d: 30 }, 20: { m: 1, d: 20 } },  // 2月
+                        3: { 1: { m: 1, d: 29 }, 20: { m: 2, d: 20 } },  // 3月
+                        4: { 1: { m: 2, d: 29 }, 20: { m: 3, d: 21 } },  // 4月
+                        5: { 1: { m: 3, d: 30 }, 20: { m: 4, d: 21 } },  // 5月
+                        6: { 1: { m: 4, d: 29 }, 20: { m: 5, d: 21 } },  // 6月
+                        7: { 1: { m: 5, d: 30 }, 20: { m: 6, d: 21 } },  // 7月
+                        8: { 1: { m: 6, d: 29 }, 20: { m: 7, d: 22 } },  // 8月
+                        9: { 1: { m: 7, d: 30 }, 20: { m: 8, d: 22 } },  // 9月
+                        10: { 1: { m: 8, d: 29 }, 20: { m: 9, d: 22 } }, // 10月
+                        11: { 1: { m: 9, d: 30 }, 20: { m: 10, d: 22 } }, // 11月
+                        12: { 1: { m: 10, d: 30 }, 20: { m: 11, d: 22 } }  // 12月
+                    },
+                    // 2028年公历农历对照表 (部分)
+                    2028: {
+                        1: { 1: { m: 11, d: 30 }, 20: { m: 12, d: 20 } },  // 1月
+                        2: { 1: { m: 12, d: 30 }, 20: { m: 1, d: 20 } },  // 2月
+                        3: { 1: { m: 1, d: 30 }, 20: { m: 2, d: 20 } },  // 3月
+                        4: { 1: { m: 2, d: 30 }, 20: { m: 3, d: 21 } },  // 4月
+                        5: { 1: { m: 3, d: 30 }, 20: { m: 4, d: 21 } },  // 5月
+                        6: { 1: { m: 4, d: 30 }, 20: { m: 5, d: 21 } },  // 6月
+                        7: { 1: { m: 5, d: 30 }, 20: { m: 6, d: 21 } },  // 7月
+                        8: { 1: { m: 6, d: 30 }, 20: { m: 7, d: 21 } },  // 8月
+                        9: { 1: { m: 7, d: 30 }, 20: { m: 8, d: 21 } },  // 9月
+                        10: { 1: { m: 8, d: 30 }, 20: { m: 9, d: 21 } }, // 10月
+                        11: { 1: { m: 9, d: 30 }, 20: { m: 10, d: 21 } }, // 11月
+                        12: { 1: { m: 10, d: 30 }, 20: { m: 11, d: 21 } }  // 12月
+                    }
+                };
+
+                // 获取当年的公历农历对照表
+                const yearMap = solarLunarMap[year];
+                if (!yearMap || !yearMap[month]) {
+                    return { year: year, month: month, day: day, isLeap: false };
+                }
+
+                // 查找对应的农历日期
+                const monthMap = yearMap[month];
+                let lunarMonth = 1, lunarDay = 1;
+                let lastDay = 0;
+
+                // 找出小于等于当前日期的最大日期点
+                Object.keys(monthMap).forEach(key => {
+                    const mapDay = parseInt(key);
+                    if (mapDay <= day && mapDay > lastDay) {
+                        lastDay = mapDay;
+                        const mapData = monthMap[key];
+                        lunarMonth = mapData.m;
+                        lunarDay = mapData.d + (day - mapDay);
+                    }
+                });
+
+                // 处理跨月情况
+                const currentLunarData = lunarData[year];
+                if (lunarDay > currentLunarData.monthDays[lunarMonth - 1]) {
+                    lunarDay -= currentLunarData.monthDays[lunarMonth - 1];
+                    lunarMonth += 1;
+                }
+
+                // 检查是否为闰月
+                const isLeap = currentLunarData.leapMonth > 0 && lunarMonth === currentLunarData.leapMonth + 1;
+
+                return { year: year, month: lunarMonth, day: lunarDay, isLeap: isLeap };
+            }
+
+            // 计算并返回农历信息
+            const lunarDate = solarToLunar(date);
+            return {
+                year: lunarDate.year,    // 农历年份
+                month: lunarDate.month,  // 农历月份
+                date: lunarDate.day      // 农历日期
+            };
+        }
+
+        // 发送日期时间数据到设备
+        async function sendDateTime (date) {
+            if (!characteristic) {
+                log('错误: 特征未初始化');
+                return;
+            }
+
+            // 获取日期时间各部分
+            const year = date.getFullYear();
+            const month = date.getMonth(); // 不再加1，直接使用0-11的月份值
+            const day = date.getDate();
+            const hour = date.getHours();
+            const minute = date.getMinutes();
+            const second = date.getSeconds();
+            const weekday = date.getDay();
+
+            // 获取农历信息
+            const lunarInfo = getLunarInfo(date);
+
+            // 构造数据包，按照C语言函数clock_set的格式
+            // 格式：命令字节 + 年份低字节 + 年份高字节 + 月份 + 日期(+1) + 小时 + 分钟 + 秒 + 星期 + 农历年 + 农历月 + 农历日(+1)
+            const buffer = new Uint8Array(12);
+            buffer[0] = 0x91;            // 命令字节
+            buffer[1] = year & 0xFF;     // 年份低字节
+            buffer[2] = (year >> 8) & 0xFF; // 年份高字节
+            buffer[3] = month;           // 月份
+            buffer[4] = day;             // 日期（注意：设备端会减1，所以这里直接发送实际日期）
+            buffer[5] = hour;            // 小时
+            buffer[6] = minute;          // 分钟
+            buffer[7] = second;          // 秒
+            buffer[8] = weekday;         // 星期（0-6，0是星期日）
+            buffer[9] = lunarInfo.year % 100; // 农历年份（取后两位）
+            buffer[10] = lunarInfo.month;// 农历月份
+            buffer[11] = lunarInfo.date; // 农历日期（注意：设备端会减1，所以这里直接发送实际日期）
+
+            // 打印发送的详细信息
+            log(`发送日期时间: ${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')} ${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}:${second.toString().padStart(2, '0')}`);
+            log(`星期: ${weekday === 0 ? '日' : weekday}，农历: ${lunarInfo.year}年${lunarInfo.month}月${lunarInfo.date}日`);
+            log('发送数据: ' + Array.from(buffer).map(b => b.toString(16).padStart(2, '0')).join(' '));
+
+            // 显示数据格式对应关系
+            log('数据格式对应:');
+            log(`- 命令字节: 0x${buffer[0].toString(16).padStart(2, '0')}`);
+            log(`- 年份: 0x${buffer[1].toString(16).padStart(2, '0')} 0x${buffer[2].toString(16).padStart(2, '0')} = ${year}`);
+            log(`- 月份: 0x${buffer[3].toString(16).padStart(2, '0')} = ${month}`);
+            log(`- 日期: 0x${buffer[4].toString(16).padStart(2, '0')} = ${day}`);
+            log(`- 小时: 0x${buffer[5].toString(16).padStart(2, '0')} = ${hour}`);
+            log(`- 分钟: 0x${buffer[6].toString(16).padStart(2, '0')} = ${minute}`);
+            log(`- 秒: 0x${buffer[7].toString(16).padStart(2, '0')} = ${second}`);
+            log(`- 星期: 0x${buffer[8].toString(16).padStart(2, '0')} = ${weekday}`);
+            log(`- 农历年: 0x${buffer[9].toString(16).padStart(2, '0')} = ${lunarInfo.year}`);
+            log(`- 农历月: 0x${buffer[10].toString(16).padStart(2, '0')} = ${lunarInfo.month}`);
+            log(`- 农历日: 0x${buffer[11].toString(16).padStart(2, '0')} = ${lunarInfo.date}`);
+
+            try {
+                // 优先使用writeWithoutResponse（如果支持）
+                if (characteristic.properties.writeWithoutResponse) {
+                    await characteristic.writeValueWithoutResponse(buffer);
+                    log('使用writeWithoutResponse发送成功');
+                } else {
+                    await characteristic.writeValue(buffer);
+                    log('使用writeValue发送成功');
+                }
+            } catch (e) {
+                log(`发送失败: ${e}`);
+                // 尝试另一种写入方式作为后备
+                try {
+                    if (characteristic.properties.write) {
+                        await characteristic.writeValue(buffer);
+                        log('尝试备用写入方式成功');
+                    }
+                } catch (secondError) {
+                    log(`备用写入方式也失败: ${secondError}`);
+                    log('请检查设备连接和数据格式是否正确');
+                }
+            }
+        }
+    </script>
+</body>
+
+</html>
